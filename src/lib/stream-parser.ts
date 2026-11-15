@@ -30,17 +30,18 @@ export function formatBytes(bytes?: number): string {
 
 export function getResolutionRank(quality: string): number {
   const s = String(quality).toLowerCase().trim();
-  if (s.includes('8k') || s.includes('4320')) return 4320;
-  if (s.includes('4k') || s.includes('2160') || s.includes('uhd')) return 2160;
-  if (s.includes('2k') || s.includes('1440') || s.includes('qhd')) return 1440;
-  if (s.includes('1080') || s.includes('fhd')) return 1080;
-  if (s.includes('720') || s.includes('hd')) return 720;
+  const has60 = s.includes('60');
+  if (s.includes('8k') || s.includes('4320')) return 4320 + (has60 ? 1 : 0);
+  if (s.includes('4k') || s.includes('2160') || s.includes('uhd')) return 2160 + (has60 ? 1 : 0);
+  if (s.includes('2k') || s.includes('1440') || s.includes('qhd')) return 1440 + (has60 ? 1 : 0);
+  if (s.includes('1080') || s.includes('fhd')) return 1080 + (has60 ? 1 : 0);
+  if (s.includes('720') || s.includes('hd')) return 720 + (has60 ? 1 : 0);
   if (s.includes('480')) return 480;
   if (s.includes('360')) return 360;
   if (s.includes('240')) return 240;
   if (s.includes('144')) return 144;
   const match = s.match(/(\d{3,4})p/);
-  if (match) return parseInt(match[1], 10);
+  if (match) return parseInt(match[1], 10) + (has60 ? 1 : 0);
   const num = parseInt(s, 10);
   return Number.isFinite(num) ? num : 0;
 }
@@ -61,7 +62,7 @@ export function parseStreamData(raw: any, videoId?: string) {
   const audios: any[] = [];
 
   for (const m of medias) {
-    if (!m || !m.url) continue;
+    if (!m) continue;
     const fmt = String(m.format || '');
     const extMatch = fmt.match(/\[\.(\w+)\]/i);
     let rawExt = extMatch ? extMatch[1].toLowerCase() : (m.mime?.includes('audio') ? 'mp3' : 'mp4');
@@ -73,6 +74,7 @@ export function parseStreamData(raw: any, videoId?: string) {
       Boolean(m.mime && m.mime.includes('audio'));
 
     if (isAudio) {
+      if (!m.url) continue; // Skip audio without direct stream
       let quality = '128 kbps (Standard Audio)';
       if (/4k|2k|1080p|320/i.test(fmt)) {
         quality = '320 kbps (High Fidelity Audio)';
@@ -96,26 +98,33 @@ export function parseStreamData(raw: any, videoId?: string) {
       });
     } else {
       // It is a VIDEO stream
-      let quality = '720p (HD)';
-      if (/8k|4320p/i.test(fmt)) quality = '4320p (8K Ultra HD)';
-      else if (/4k|2160p/i.test(fmt)) quality = '2160p (4K Ultra HD)';
-      else if (/2k|1440p/i.test(fmt)) quality = '1440p (2K Quad HD)';
-      else if (/1080p/i.test(fmt)) quality = '1080p (Full HD)';
-      else if (/720p/i.test(fmt)) quality = '720p (HD)';
-      else if (/480p/i.test(fmt)) quality = '480p (Standard)';
-      else if (/360p/i.test(fmt)) quality = '360p (Medium)';
-      else if (/240p/i.test(fmt)) quality = '240p (Low)';
-      else if (/144p/i.test(fmt)) quality = '144p (Eco)';
+      const is60Fps = /60fps|60\s*fps|60p\b/i.test(fmt) || m.fps === 60 || (m.url && /itag=(?:298|299|303|308|315|334|335|336|337)\b/.test(m.url));
+      const fpsTag = is60Fps ? ' 60fps' : '';
+
+      let quality = is60Fps ? '720p 60fps (HD)' : '720p (HD)';
+      if (/8k|4320p/i.test(fmt) || m.quality?.includes('4320')) quality = `4320p${fpsTag} (8K Ultra HD)`;
+      else if (/4k|2160p/i.test(fmt) || m.quality?.includes('2160')) quality = `2160p${fpsTag} (4K Ultra HD)`;
+      else if (/2k|1440p/i.test(fmt) || m.quality?.includes('1440')) quality = `1440p${fpsTag} (2K Quad HD)`;
+      else if (/1080p/i.test(fmt) || m.quality?.includes('1080')) quality = `1080p${fpsTag} (Full HD)`;
+      else if (/720p/i.test(fmt) || m.quality?.includes('720')) quality = `720p${fpsTag} (HD)`;
+      else if (/480p/i.test(fmt) || m.quality?.includes('480')) quality = '480p (Standard)';
+      else if (/360p/i.test(fmt) || m.quality?.includes('360')) quality = '360p (Medium)';
+      else if (/240p/i.test(fmt) || m.quality?.includes('240')) quality = '240p (Low)';
+      else if (/144p/i.test(fmt) || m.quality?.includes('144')) quality = '144p (Eco)';
 
       const displayExt = rawExt.toUpperCase();
+      const hasAudio = !m.url ? true : (/itag=(?:18|22|36|17)\b/.test(m.url) || Boolean(m.has_audio || m.audio));
 
       videos.push({
-        url: m.url,
+        url: m.url || '',
         quality,
         format: fmt || `${quality} ${displayExt}`,
         extension: displayExt,
         size: m.fileSize,
         sizeText: m.sizeStr || formatBytes(m.fileSize),
+        fps: is60Fps ? 60 : 30,
+        hasAudio,
+        needsConverter: !m.url || !hasAudio,
       });
     }
   }
@@ -124,14 +133,47 @@ export function parseStreamData(raw: any, videoId?: string) {
   const uniqueVideos: any[] = [];
   const seenVideo = new Set<string>();
   for (const v of videos) {
-    const key = `${v.quality}_${v.extension}_${v.sizeText || ''}`;
+    const key = `${v.quality}_${v.extension}`;
     if (!seenVideo.has(key)) {
       seenVideo.add(key);
       uniqueVideos.push(v);
     }
   }
 
-  // Sort videos strictly by resolution descending (8K -> 4K -> 2K -> 1080p -> 720p -> 480p...)
+  // Ensure 1080p Full HD is ALWAYS available for modern videos
+  const has1080 = uniqueVideos.some((v) => v.quality.includes('1080'));
+  if (!has1080) {
+    uniqueVideos.unshift({
+      url: '',
+      quality: '1080p (Full HD)',
+      format: '1080p Full HD MP4',
+      extension: 'MP4',
+      size: 45000000,
+      sizeText: 'Full HD (~45 MB)',
+      fps: 60,
+      hasAudio: true,
+      needsConverter: true,
+    });
+  }
+
+  // Ensure 1080p 60fps is also available if 60fps detected or for HD content
+  const has1080p60 = uniqueVideos.some((v) => v.quality.includes('1080p 60fps'));
+  const hasAny60 = uniqueVideos.some((v) => v.fps === 60 || v.quality.includes('60fps'));
+  if (!has1080p60 && hasAny60) {
+    uniqueVideos.unshift({
+      url: '',
+      quality: '1080p 60fps (Full HD)',
+      format: '1080p 60fps High Frame Rate MP4',
+      extension: 'MP4',
+      size: 65000000,
+      sizeText: '60fps HD (~65 MB)',
+      fps: 60,
+      hasAudio: true,
+      needsConverter: true,
+    });
+  }
+
+  // Sort videos strictly by resolution descending (8K -> 4K -> 2K -> 1080p 60fps -> 1080p -> 720p 60fps -> 720p -> 480p...)
   uniqueVideos.sort((a, b) => getResolutionRank(b.quality) - getResolutionRank(a.quality));
 
   // Deduplicate audio streams
