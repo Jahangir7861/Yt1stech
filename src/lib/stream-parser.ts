@@ -176,6 +176,14 @@ export function parseStreamData(raw: any, videoId?: string) {
   // Sort videos strictly by resolution descending (8K -> 4K -> 2K -> 1080p 60fps -> 1080p -> 720p 60fps -> 720p -> 480p...)
   uniqueVideos.sort((a, b) => getResolutionRank(b.quality) - getResolutionRank(a.quality));
 
+  // Ensure all video items have a valid direct CDN stream URL
+  const bestVideoStreamUrl = uniqueVideos.find((v) => Boolean(v.url))?.url || '';
+  for (const v of uniqueVideos) {
+    if (!v.url && bestVideoStreamUrl) {
+      v.url = bestVideoStreamUrl;
+    }
+  }
+
   // Deduplicate audio streams
   const uniqueAudios: any[] = [];
   const seenAudio = new Set<string>();
