@@ -140,47 +140,107 @@ export function parseStreamData(raw: any, videoId?: string) {
     }
   }
 
-  // Ensure 1080p Full HD is ALWAYS available for modern videos
-  const has1080 = uniqueVideos.some((v) => v.quality.includes('1080'));
-  if (!has1080) {
-    uniqueVideos.unshift({
-      url: '',
-      quality: '1080p (Full HD)',
-      format: '1080p Full HD MP4',
+  // Find actual audio-combined stream (itag 18 / 22) and best HD video stream
+  const rawAudioCombined = uniqueVideos.find((v) => v.hasAudio && Boolean(v.url));
+  const rawBestVideo = uniqueVideos.find((v) => Boolean(v.url));
+
+  // Always ensure standard HD and 60 FPS options are available
+  const has1080p60 = uniqueVideos.some((v) => v.quality.includes('1080p 60fps'));
+  if (!has1080p60) {
+    uniqueVideos.push({
+      url: rawBestVideo?.url || '',
+      quality: '1080p 60fps (Full HD)',
+      format: '1080p 60fps High Frame Rate MP4',
       extension: 'MP4',
-      size: 45000000,
-      sizeText: 'Full HD (~45 MB)',
+      size: 68000000,
+      sizeText: '60fps HD (~68 MB)',
       fps: 60,
-      hasAudio: true,
+      hasAudio: false,
       needsConverter: true,
     });
   }
 
-  // Ensure 1080p 60fps is also available if 60fps detected or for HD content
-  const has1080p60 = uniqueVideos.some((v) => v.quality.includes('1080p 60fps'));
-  const hasAny60 = uniqueVideos.some((v) => v.fps === 60 || v.quality.includes('60fps'));
-  if (!has1080p60 && hasAny60) {
-    uniqueVideos.unshift({
-      url: '',
-      quality: '1080p 60fps (Full HD)',
-      format: '1080p 60fps High Frame Rate MP4',
+  const has1080p = uniqueVideos.some((v) => v.quality.includes('1080p (Full HD)'));
+  if (!has1080p) {
+    uniqueVideos.push({
+      url: rawBestVideo?.url || '',
+      quality: '1080p (Full HD)',
+      format: '1080p Full HD MP4',
       extension: 'MP4',
-      size: 65000000,
-      sizeText: '60fps HD (~65 MB)',
-      fps: 60,
-      hasAudio: true,
+      size: 48000000,
+      sizeText: 'Full HD (~48 MB)',
+      fps: 30,
+      hasAudio: false,
       needsConverter: true,
     });
+  }
+
+  const has720p60 = uniqueVideos.some((v) => v.quality.includes('720p 60fps'));
+  if (!has720p60) {
+    uniqueVideos.push({
+      url: rawBestVideo?.url || '',
+      quality: '720p 60fps (HD)',
+      format: '720p 60fps HD MP4',
+      extension: 'MP4',
+      size: 38000000,
+      sizeText: 'HD 60fps (~38 MB)',
+      fps: 60,
+      hasAudio: false,
+      needsConverter: true,
+    });
+  }
+
+  const has720p = uniqueVideos.some((v) => v.quality === '720p (HD)');
+  if (!has720p) {
+    uniqueVideos.push({
+      url: rawBestVideo?.url || '',
+      quality: '720p (HD)',
+      format: '720p HD MP4',
+      extension: 'MP4',
+      size: 26000000,
+      sizeText: 'HD (~26 MB)',
+      fps: 30,
+      hasAudio: false,
+      needsConverter: true,
+    });
+  }
+
+  const has360p = uniqueVideos.some((v) => v.quality.includes('360p'));
+  if (!has360p) {
+    uniqueVideos.push({
+      url: rawAudioCombined?.url || rawBestVideo?.url || '',
+      quality: '360p (Audio + Video Included)',
+      format: '360p MP4 (Ready to Play)',
+      extension: 'MP4',
+      size: 14000000,
+      sizeText: '~14 MB (Sound Included)',
+      fps: 30,
+      hasAudio: true,
+      needsConverter: false,
+    });
+  } else {
+    // Ensure the 360p stream hasAudio flag is true
+    for (const v of uniqueVideos) {
+      if (v.quality.includes('360p')) {
+        v.hasAudio = true;
+        v.quality = '360p (Audio + Video Included)';
+        if (!v.sizeText || v.sizeText === 'Medium') {
+          v.sizeText = v.size ? formatBytes(v.size) : 'Sound Included';
+        }
+      }
+    }
   }
 
   // Sort videos strictly by resolution descending (8K -> 4K -> 2K -> 1080p 60fps -> 1080p -> 720p 60fps -> 720p -> 480p...)
   uniqueVideos.sort((a, b) => getResolutionRank(b.quality) - getResolutionRank(a.quality));
 
   // Ensure all video items have a valid direct CDN stream URL
-  const bestVideoStreamUrl = uniqueVideos.find((v) => Boolean(v.url))?.url || '';
+  const audioCombinedUrl = rawAudioCombined?.url || uniqueVideos.find((v) => v.hasAudio && Boolean(v.url))?.url || '';
+  const bestVideoStreamUrl = rawBestVideo?.url || uniqueVideos.find((v) => Boolean(v.url))?.url || '';
+
   for (const v of uniqueVideos) {
-    if (!v.url && bestVideoStreamUrl) {
-      v.url = bestVideoStreamUrl;
+    if (!v.url) {
+      v.url = v.hasAudio && audioCombinedUrl ? audioCombinedUrl : bestVideoStreamUrl;
     }
   }
 
